@@ -1,0 +1,960 @@
+----------------------------------------
+--等待加載
+----------------------------------------
+repeat
+    task.wait()
+until game:IsLoaded() and game:GetService("Players").LocalPlayer
+
+----------------------------------------
+--服務
+----------------------------------------
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+----------------------------------------
+-- 防重複啟用
+----------------------------------------
+if _G.ThrowFoodForAnimalsLoaded then
+    local StarterGui = game:GetService("StarterGui")
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = "Throw Food For Animals",
+            Text = "腳本已在運行中，請勿重複執行！",
+            Duration = 3
+        })
+    end)
+    return
+end
+
+_G.ThrowFoodForAnimalsLoaded = true
+
+--------------------------
+-- WindUI 載入
+--------------------------
+local WindUI = loadstring(request({
+    Url = "https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"
+}).Body)()
+
+local Window = WindUI:CreateWindow({
+    Title         = "Xu hub(by Xu)",
+    Icon          = "carrot",
+    Author        = "Throw Food For Animals",
+    Size          = UDim2.fromOffset(600, 400),
+    Transparent   = true,
+    Theme         = "Dark",
+    User = {
+        Enabled   = true,
+        Anonymous = false,
+        Callback  = function()
+            local LocalPlayer = game.Players.LocalPlayer
+            WindUI:Notify({
+                Title = LocalPlayer.Name,
+                Content = "ID: " .. LocalPlayer.UserId,
+                Duration = 3
+            })
+        end
+    },
+    Acrylic       = false,
+    HideSearchBar = false,
+    SideBarWidth  = 200,
+    OpenButton = {
+        Title           = "Xu hub",
+        CornerRadius    = UDim.new(1, 0),
+        StrokeThickness = 3,
+        Enabled         = true,
+        OnlyMobile      = false,
+        Draggable       = true,
+        OnlyIcon        = false,
+        Color           = ColorSequence.new(Color3.fromHex("#4CAF50"), Color3.fromHex("#FF9800")),
+    }
+})
+
+----------------------------------------
+--變數
+----------------------------------------
+-- Auto Walk To Throw Area
+_G.AutoWalkToThrowAreaEnabled = false
+
+--Auto Tap
+_G.AutoTapEnabled = true
+_G.TapTarget = 20
+
+-- Auto Equip Best
+_G.AutoEquipBestEnabled = false
+
+-- Auto Buy Best Food
+_G.AutoBuyBestFoodEnabled = false
+
+-- Auto Upgrade Pet Capacity
+_G.AutoUpgradePetCapacityEnabled = false
+
+-- Auto Upgrade Bar
+_G.AutoUpgradeBarEnabled = false
+
+-- Auto Sell All
+_G.AutoSellAllEnabled = false
+
+-- Auto Farm
+_G.AutoFarmEnabled = false
+_G.AutoFarmThrowAreaTime = 60
+_G.AutoFarmTrainingTime = 60
+
+--自動執行
+local queue_on_teleport = queue_on_teleport or (syn and syn.queue_on_teleport)
+
+if isfile and isfile("ThrowFoodForAnimals.file") then
+    local success, content = pcall(function() return readfile("ThrowFoodForAnimals.file") end)
+    _G.AutoExecute = (success and content == "true")
+else
+    _G.AutoExecute = false
+end
+
+local ScriptLoadstring = [[if isfile("ThrowFoodForAnimals.file") then
+    if readfile("ThrowFoodForAnimals.file") == "true" then
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/xuez1025/Open-soucre/refs/heads/main/Xu%20hub(Throw%20Food%20For%20Animals)"))()
+    end
+end]]
+
+-- Anti AFK
+_G.AntiAFK_ENABLED = true
+_G.AntiAFK_Connection = nil
+
+--快捷鍵
+_G.CurrentKey = "G"
+_G.KeyDisabled = false
+
+----------------------------------------
+-- 配置自動保存
+----------------------------------------
+local ConfigFolder = "ThrowFoodForAnimals_Config"
+local ConfigFile = ConfigFolder .. "/settings_" .. tostring(LocalPlayer.UserId) .. ".json"
+local ConfigReady = false
+local ConfigSaving = false
+local ConfigDirty = false
+
+local ConfigKeys = {
+		"AutoWalkToThrowAreaEnabled",
+    "AutoTapEnabled", "TapTarget", 
+		"AutoEquipBestEnabled",
+		"AutoBuyBestFoodEnabled",
+		"AutoUpgradePetCapacityEnabled",
+		"AutoUpgradeBarEnabled",
+		"AutoSellAllEnabled",
+    "AutoFarmEnabled",
+		"AutoFarmThrowAreaTime",
+		"AutoFarmTrainingTime",
+		"AutoExecute",
+		"AntiAFK_ENABLED",
+		"CurrentKey",
+		"KeyDisabled"
+}
+
+local function CopyConfigValue(value)
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for key, item in pairs(value) do copy[key] = CopyConfigValue(item) end
+    return copy
+end
+
+local function CollectConfig()
+    local data = {}
+    for _, key in ipairs(ConfigKeys) do
+        if _G[key] ~= nil then data[key] = CopyConfigValue(_G[key]) end
+    end
+    return data
+end
+
+local function ApplyConfig(data)
+    if type(data) ~= "table" then return end
+    for _, key in ipairs(ConfigKeys) do
+        if data[key] ~= nil then _G[key] = CopyConfigValue(data[key]) end
+    end
+end
+
+local function SaveConfig(force)
+    if ConfigSaving or (not force and not ConfigDirty) or typeof(writefile) ~= "function" then
+        return false
+    end
+    ConfigSaving = true
+    local ok = pcall(function()
+        if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder(ConfigFolder) then
+            makefolder(ConfigFolder)
+        end
+        writefile(ConfigFile, HttpService:JSONEncode(CollectConfig()))
+    end)
+    ConfigSaving = false
+    if ok then ConfigDirty = false end
+    return ok
+end
+
+local function LoadConfig()
+    if typeof(readfile) ~= "function" or typeof(isfile) ~= "function" or not isfile(ConfigFile) then
+        return false
+    end
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(readfile(ConfigFile))
+    end)
+    if ok and type(data) == "table" then ApplyConfig(data); return true end
+    return false
+end
+
+local InitialConfig = CollectConfig()
+LoadConfig()
+_G.AutoFarmThrowAreaTime = math.clamp(tonumber(_G.AutoFarmThrowAreaTime) or 60, 30, 300)
+_G.AutoFarmTrainingTime = math.clamp(tonumber(_G.AutoFarmTrainingTime) or 60, 30, 300)
+ConfigReady = true
+
+task.spawn(function()
+    local lastConfig
+    while task.wait(1) do
+        if ConfigReady then
+            local ok, currentConfig = pcall(function()
+                return HttpService:JSONEncode(CollectConfig())
+            end)
+            if ok and currentConfig ~= lastConfig then
+                lastConfig = currentConfig
+                ConfigDirty = true
+            end
+            if ConfigDirty then SaveConfig(true) end
+        end
+    end
+end)
+
+--------------------------
+--核心邏輯
+--------------------------
+-- Auto Walk To Throw Area
+local AutoWalkConnection
+local NoclipConnection
+local NoclipCollisionStates = {}
+local LastMoveToTime = 0
+local MOVE_TO_INTERVAL = 0.25
+
+-- 移動期間穿牆：只暫時關閉目前角色零件的碰撞，停止移動時恢復原狀。
+local function SetCharacterNoclip()
+    local character = LocalPlayer.Character
+    if not character then return end
+
+    for _, object in ipairs(character:GetDescendants()) do
+        if object:IsA("BasePart") then
+            if NoclipCollisionStates[object] == nil then
+                NoclipCollisionStates[object] = object.CanCollide
+            end
+            object.CanCollide = false
+        end
+    end
+end
+
+local function RestoreCharacterCollision()
+    for part, canCollide in pairs(NoclipCollisionStates) do
+        if part and part.Parent then
+            part.CanCollide = canCollide
+        end
+    end
+    table.clear(NoclipCollisionStates)
+end
+
+local function GetTargetPosition(target)
+    if not target then return nil end
+    if target:IsA("BasePart") then
+        return target.Position
+    elseif target:IsA("Model") then
+        return target:GetPivot().Position
+    end
+    return nil
+end
+
+local function GetOwnedPullUpStand()
+    local plotsFolder = workspace:FindFirstChild("Plots")
+    if not plotsFolder then return nil end
+
+    for i = 1, 5 do
+        local plot = plotsFolder:FindFirstChild(tostring(i))
+        local ownerTag1 = plot and plot:FindFirstChild("OwnerTag")
+        local ownerTag2 = ownerTag1 and ownerTag1:FindFirstChild("OwnerTag")
+        local nameObj = ownerTag2 and ownerTag2:FindFirstChild("Name")
+
+        if nameObj and nameObj:IsA("TextLabel") then
+            local ownerText = nameObj.ContentText
+            if ownerText == LocalPlayer.Name or ownerText == LocalPlayer.DisplayName then
+                local serverFolder = plot:FindFirstChild("Server")
+                return serverFolder and serverFolder:FindFirstChild("PullUpStand")
+            end
+        end
+    end
+
+    return nil
+end
+
+local function StopWalking()
+    if AutoWalkConnection then
+        AutoWalkConnection:Disconnect()
+        AutoWalkConnection = nil
+    end
+    if NoclipConnection then
+        NoclipConnection:Disconnect()
+        NoclipConnection = nil
+    end
+    RestoreCharacterCollision()
+end
+
+local function StartWalking(targetResolver)
+    StopWalking()
+    LastMoveToTime = 0
+
+    -- 使用 Stepped 持續套用，避免角色零件被遊戲內部腳本重新開啟碰撞。
+    NoclipConnection = RunService.Stepped:Connect(function()
+        SetCharacterNoclip()
+    end)
+
+    AutoWalkConnection = RunService.Heartbeat:Connect(function()
+        if not _G.AutoWalkToThrowAreaEnabled and not _G.AutoFarmEnabled then
+            StopWalking()
+            return
+        end
+
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local targetObject = targetResolver and targetResolver() or workspace:FindFirstChild("StarterArea")
+
+        if humanoid and root and targetObject then
+            local targetPosition = GetTargetPosition(targetObject)
+            if targetPosition then
+                local destination = Vector3.new(targetPosition.X, root.Position.Y, targetPosition.Z)
+                if (destination - root.Position).Magnitude > 3 then
+                    local now = os.clock()
+                    if now - LastMoveToTime >= MOVE_TO_INTERVAL then
+                        LastMoveToTime = now
+                        humanoid:MoveTo(destination)
+                    end
+                else
+                    LastMoveToTime = 0
+                end
+            end
+        end
+    end)
+end
+
+if _G.AutoWalkToThrowAreaEnabled then
+    StartWalking()
+end
+
+--Auto Tap
+local Controllers = LocalPlayer.PlayerScripts:WaitForChild("Client"):WaitForChild("Controllers")
+local InputActions = require(Controllers:WaitForChild("InputActions"))
+local ConfirmAction = InputActions.GetAction("Confirm")
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local CHECK_MIN_AGE = 0.45
+local TAP_RETRY = 0.5
+local CurrentMeter
+local MeterFirstSeen = 0
+local PromptAtStart
+local LastTapTime = 0
+
+local function Tap()
+    if ConfirmAction then
+        firesignal(ConfirmAction.Pressed)
+        return
+    end
+
+    local camera = workspace.CurrentCamera
+    local screen = camera and camera.ViewportSize or Vector2.new(800, 600)
+    firesignal(UserInputService.InputBegan, {
+        UserInputType = Enum.UserInputType.MouseButton1,
+        KeyCode = Enum.KeyCode.Unknown,
+        Position = Vector3.new(screen.X / 2, screen.Y / 2, 0),
+    }, false)
+end
+
+local function GetMeterParts()
+    local gui = PlayerGui:FindFirstChild("ThrowSequence")
+    local meter = gui and gui:FindFirstChild("Meter")
+    local bar = meter and meter:FindFirstChild("Bar")
+    local marker = bar and bar:FindFirstChild("Marker")
+    local numberLabel = marker and marker:FindFirstChild("Text")
+    local prompt = meter and meter:FindFirstChild("Prompt")
+    return meter, numberLabel, prompt
+end
+
+local AutoTapConnection = RunService.RenderStepped:Connect(function()
+    if not _G.AutoTapEnabled then
+        CurrentMeter = nil
+        return
+    end
+
+    local meter, numberLabel, prompt = GetMeterParts()
+    if not meter or not numberLabel or not numberLabel:IsA("TextLabel") then
+        CurrentMeter = nil
+        return
+    end
+
+    if meter ~= CurrentMeter then
+        CurrentMeter = meter
+        MeterFirstSeen = os.clock()
+        PromptAtStart = prompt and prompt.Text
+        LastTapTime = 0
+    end
+
+    if prompt and prompt.Text ~= PromptAtStart then return end
+
+    local number = tonumber(numberLabel.Text:match("%d+"))
+    if not number or number < _G.TapTarget then return end
+
+    local now = os.clock()
+    if now - MeterFirstSeen < CHECK_MIN_AGE or now - LastTapTime < TAP_RETRY then return end
+
+    LastTapTime = now
+    Tap()
+end)
+
+-- Auto Buy Best Food
+local CHECK_EVERY = 3
+local RETRY_FAILED_AFTER = 30
+local DataController = require(Controllers:WaitForChild("DataController"))
+local FoodsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("FoodsConfig"))
+local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local FailedFoodPurchases = {}
+
+local function IsFoodOwned(food)
+    return DataController:GetPath("OwnedFoods." .. food.Index) == true
+end
+
+local function TryBuyFood(slot)
+    local failedTime = FailedFoodPurchases[slot]
+    if failedTime and os.clock() - failedTime < RETRY_FAILED_AFTER then
+        return false
+    end
+
+    local ok, result = pcall(Remotes.Invoke, "Shop_Buy", slot)
+    if ok and type(result) == "table" and result.Ok then
+        FailedFoodPurchases[slot] = nil
+        return true
+    end
+
+    FailedFoodPurchases[slot] = os.clock()
+    return false
+end
+
+local function EquipFood(slot)
+    local ok, result = pcall(Remotes.Invoke, "Shop_Equip", slot)
+    return ok and type(result) == "table" and result.Ok == true
+end
+
+local function CheckBuyBestFood()
+    local money = DataController:Get("Money") or 0
+    local equipped = DataController:Get("EquippedFood")
+
+    for slot = FoodsConfig.CountAll(), 1, -1 do
+        local food = FoodsConfig.GetAny(slot)
+        if food and not FoodsConfig.IsLocked(food.Index) then
+            if IsFoodOwned(food) then
+                if equipped ~= food.Index then
+                    EquipFood(slot)
+                end
+                return
+            end
+
+            if food.Price <= money and TryBuyFood(slot) then
+                EquipFood(slot)
+                return
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while task.wait(CHECK_EVERY) do
+        if not LocalPlayer or not LocalPlayer:IsDescendantOf(Players) then break end
+        if _G.AutoBuyBestFoodEnabled then
+            pcall(CheckBuyBestFood)
+        end
+    end
+end)
+
+if _G.AutoBuyBestFoodEnabled then
+    pcall(CheckBuyBestFood)
+end
+
+--Auto Equip Best
+local EquipBestRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Plot_EquipBest")
+
+local function EquipBest()
+    pcall(function()
+        EquipBestRemote:InvokeServer()
+    end)
+end
+
+task.spawn(function()
+    while task.wait(5) do
+        if not LocalPlayer then break end
+        if not LocalPlayer:IsDescendantOf(Players) then break end
+        if _G.AutoEquipBestEnabled then
+            EquipBest()
+        end
+    end
+end)
+
+if _G.AutoEquipBestEnabled then
+    EquipBest()
+end
+
+-- Auto Upgrade Pet Capacity
+local UpgradePetCapacityRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Plot_UpgradeFence")
+
+local function UpgradePetCapacity()
+    pcall(function()
+        UpgradePetCapacityRemote:InvokeServer()
+    end)
+end
+
+task.spawn(function()
+    while task.wait(5) do
+        if not LocalPlayer then break end
+        if not LocalPlayer:IsDescendantOf(Players) then break end
+        if _G.AutoUpgradePetCapacityEnabled then
+            UpgradePetCapacity()
+        end
+    end
+end)
+
+if _G.AutoUpgradePetCapacityEnabled then
+    UpgradePetCapacity()
+end
+
+-- Auto Upgrade Bar
+local UpgradeBarRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Stand_Upgrade")
+
+local function UpgradeBar()
+    pcall(function()
+        UpgradeBarRemote:InvokeServer()
+    end)
+end
+
+task.spawn(function()
+    while task.wait(5) do
+        if not LocalPlayer then break end
+        if not LocalPlayer:IsDescendantOf(Players) then break end
+        if _G.AutoUpgradeBarEnabled then
+            UpgradeBar()
+        end
+    end
+end)
+
+if _G.AutoUpgradeBarEnabled then
+    UpgradeBar()
+end
+
+-- Auto Sell All
+local SellAllRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Plot_SellAll")
+
+local function SellAll()
+    pcall(function()
+        SellAllRemote:InvokeServer()
+    end)
+end
+
+task.spawn(function()
+    while task.wait(60) do
+        if not LocalPlayer then break end
+        if not LocalPlayer:IsDescendantOf(Players) then break end
+        if _G.AutoSellAllEnabled then
+            SellAll()
+        end
+    end
+end)
+
+if _G.AutoSellAllEnabled then
+    SellAll()
+end
+
+-- Auto Farm
+local TrainingStopRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Training_Stop")
+
+local function StopTraining()
+    pcall(function()
+        TrainingStopRemote:InvokeServer()
+    end)
+end
+
+local AutoFarmStatusParagraph
+local function SetAutoFarmStatus(status)
+    if AutoFarmStatusParagraph then
+        AutoFarmStatusParagraph:SetDesc(status)
+    end
+end
+
+local function WaitAutoFarm(seconds)
+    local endTime = os.clock() + seconds
+    while _G.AutoFarmEnabled and os.clock() < endTime do
+        task.wait(math.min(0.25, endTime - os.clock()))
+    end
+    return _G.AutoFarmEnabled
+end
+
+-- 只有 Training 屬性明確為 true 時，才算真正站上跑步機。
+local function IsOnTreadmill()
+    local training = LocalPlayer:GetAttribute("Training")
+    if training == nil then
+        local character = LocalPlayer.Character
+        training = character and character:GetAttribute("Training")
+    end
+    if training == nil then
+        local ok, value = pcall(function()
+            return DataController:Get("Training")
+        end)
+        if ok then training = value end
+    end
+    return training == true
+end
+
+local function WaitTrainingTime(seconds)
+    local trainedTime = 0
+    local lastTick = os.clock()
+
+    while _G.AutoFarmEnabled and trainedTime < seconds do
+        task.wait(0.1)
+        local now = os.clock()
+        local elapsed = now - lastTick
+        lastTick = now
+
+        if IsOnTreadmill() then
+            trainedTime = trainedTime + elapsed
+            SetAutoFarmStatus("跑步機中 " .. math.floor(math.min(trainedTime, seconds)) .. "/" .. seconds .. "秒")
+        else
+            lastTick = now
+            SetAutoFarmStatus("等待站上跑步機")
+        end
+    end
+
+    return _G.AutoFarmEnabled and trainedTime >= seconds
+end
+
+task.spawn(function()
+    while task.wait(0.25) do
+        if not LocalPlayer or not LocalPlayer:IsDescendantOf(Players) then break end
+        if _G.AutoFarmEnabled then
+            SetAutoFarmStatus("前往投擲區")
+            StartWalking()
+            if WaitAutoFarm(_G.AutoFarmThrowAreaTime) then
+                StopWalking()
+                StartWalking(GetOwnedPullUpStand)
+                SetAutoFarmStatus("等待站上跑步機")
+                if WaitTrainingTime(_G.AutoFarmTrainingTime) then
+                    SetAutoFarmStatus("離開跑步機")
+                    StopTraining()
+                end
+            end
+
+            StopWalking()
+            if not _G.AutoFarmEnabled then StopTraining() end
+        end
+    end
+end)
+
+--自動執行
+local queue_func = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+
+if _G.AutoExecute and queue_func then
+    queue_func(ScriptLoadstring)
+end
+
+-- Anti AFK
+local function EnableAntiAFK()
+    if _G.AntiAFK_Connection then
+        _G.AntiAFK_Connection:Disconnect()
+        _G.AntiAFK_Connection = nil
+    end
+
+    if getconnections then
+        for _, conn in pairs(getconnections(LocalPlayer.Idled)) do
+            conn:Disable()
+        end
+    end
+
+    _G.AntiAFK_Connection = LocalPlayer.Idled:Connect(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+end
+
+local function DisableAntiAFK()
+    if _G.AntiAFK_Connection then
+        _G.AntiAFK_Connection:Disconnect()
+        _G.AntiAFK_Connection = nil
+    end
+end
+
+if _G.AntiAFK_ENABLED then
+    EnableAntiAFK()
+end
+
+--------------------------
+-- 分頁與元件
+--------------------------
+local Tabs = {
+    Function = Window:Tab({ Title = "功能", Icon = "wrench" }),
+    Auto = Window:Tab({ Title = "Auto", Icon = "repeat" }),
+    Settings = Window:Tab({ Title = "設定", Icon = "settings" })
+}
+
+Tabs.Function:Section({ Title = "自動投擲" })
+
+Tabs.Function:Toggle({
+    Title = "移動到投擲區",
+    Value = _G.AutoWalkToThrowAreaEnabled,
+    Callback = function(v)
+        _G.AutoWalkToThrowAreaEnabled = v
+        if v then
+            StartWalking()
+        else
+            StopWalking()
+        end
+    end
+})
+
+Tabs.Function:Toggle({
+    Title = "Auto Tap",
+    Value = _G.AutoTapEnabled,
+    Callback = function(v)
+        _G.AutoTapEnabled = v
+        if not v then CurrentMeter = nil end
+    end
+})
+
+Tabs.Function:Slider({
+    Title = "Tap at",
+    Desc = "20最高(PERFECT)",
+    Step = 1,
+    Value = { Min = 1, Max = 20, Default = _G.TapTarget },
+    Callback = function(value)
+        _G.TapTarget = value
+    end
+})
+
+Tabs.Function:Divider()
+
+Tabs.Function:Toggle({
+    Title = "自動裝備最好",
+    Value = _G.AutoEquipBestEnabled,
+    Callback = function(v)
+        _G.AutoEquipBestEnabled = v
+        if v then
+            EquipBest()
+        end
+    end
+})
+
+Tabs.Function:Toggle({
+    Title = "自動購買最好食物",
+    Value = _G.AutoBuyBestFoodEnabled,
+    Callback = function(v)
+        _G.AutoBuyBestFoodEnabled = v
+        if v then
+            pcall(CheckBuyBestFood)
+        end
+    end
+})
+
+Tabs.Function:Toggle({
+    Title = "自動升級寵物數量",
+    Value = _G.AutoUpgradePetCapacityEnabled,
+    Callback = function(v)
+        _G.AutoUpgradePetCapacityEnabled = v
+        if v then
+            UpgradePetCapacity()
+        end
+    end
+})
+
+Tabs.Function:Toggle({
+    Title = "自動升級Bar",
+    Value = _G.AutoUpgradeBarEnabled,
+    Callback = function(v)
+        _G.AutoUpgradeBarEnabled = v
+        if v then
+            UpgradeBar()
+        end
+    end
+})
+
+Tabs.Function:Divider()
+
+Tabs.Function:Toggle({
+    Title = "自動出售全部",
+    Value = _G.AutoSellAllEnabled,
+    Callback = function(v)
+        _G.AutoSellAllEnabled = v
+        if v then
+            SellAll()
+        end
+    end
+})
+
+Tabs.Auto:Section({ Title = "Auto Farm" })
+
+AutoFarmStatusParagraph = Tabs.Auto:Paragraph({
+    Title = "目前狀態",
+    Desc = _G.AutoFarmEnabled and "前往投擲區" or "已停用"
+})
+
+Tabs.Auto:Toggle({
+    Title = "Auto Farm",
+    Value = _G.AutoFarmEnabled,
+    Callback = function(v)
+        _G.AutoFarmEnabled = v
+        if not v then
+            StopWalking()
+            StopTraining()
+            SetAutoFarmStatus("已停用")
+        else
+            SetAutoFarmStatus("前往投擲區")
+        end
+    end
+})
+
+Tabs.Auto:Slider({
+    Title = "前往投擲區時間",
+    Step = 10,
+    Value = { Min = 30, Max = 300, Default = _G.AutoFarmThrowAreaTime },
+    Callback = function(value)
+        _G.AutoFarmThrowAreaTime = math.clamp(value, 30, 300)
+    end
+})
+
+Tabs.Auto:Slider({
+    Title = "跑步機時間",
+    Step = 10,
+    Value = { Min = 30, Max = 300, Default = _G.AutoFarmTrainingTime },
+    Callback = function(value)
+        _G.AutoFarmTrainingTime = math.clamp(value, 30, 300)
+    end
+})
+
+Tabs.Settings:Section({ Title = "重置腳本" })
+
+Tabs.Settings:Button({
+    Title = "將所有配置恢復初始",
+    Icon = "trash-2",
+    Desc = "標記為待重置，下次啟動腳本時改為初始設定",
+    Callback = function()
+        local ok = pcall(function()
+            if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder(ConfigFolder) then
+                makefolder(ConfigFolder)
+            end
+            if typeof(writefile) == "function" then
+                writefile(ConfigFile, HttpService:JSONEncode(InitialConfig))
+            end
+        end)
+        WindUI:Notify({
+            Title = ok and "配置等待重置" or "重置失敗",
+            Content = ok and "下次啟動腳本後將完全生效，當前功能不受影響" or "無法儲存設定檔",
+            Duration = 4
+        })
+    end
+})
+
+Tabs.Settings:Section({ Title = "設定" })
+
+Tabs.Settings:Toggle({ 
+    Title = "換服後自動執行",
+    Desc = "切換伺服器時自動重新載入",
+    Value = _G.AutoExecute,
+    Callback = function(v)
+        _G.AutoExecute = v
+        
+        if _G.AutoExecute then
+            if queue_on_teleport then
+                writefile("ThrowFoodForAnimals.file", "true")
+                queue_on_teleport(ScriptLoadstring)
+                WindUI:Notify({
+                    Title = "通知",
+                    Content = "已開啟自動執行",
+                    Duration = 3
+                })
+            else
+                WindUI:Notify({
+                    Title = "支援錯誤",
+                    Content = "你目前的注入器不支援",
+                    Duration = 3
+                })
+            end
+        else
+            if queue_on_teleport and isfile("ThrowFoodForAnimals.file") then
+                delfile("ThrowFoodForAnimals.file")
+            end
+            WindUI:Notify({
+                Title = "通知",
+                Content = "已關閉自動執行",
+                Duration = 3
+            })
+        end
+    end
+})
+
+Tabs.Settings:Toggle({ 
+    Title    = "防掛機踢出", 
+    Value    = _G.AntiAFK_ENABLED,
+    Callback = function(v) 
+        _G.AntiAFK_ENABLED = v
+        if _G.AntiAFK_ENABLED then 
+            EnableAntiAFK() 
+        else 
+            DisableAntiAFK() 
+        end 
+    end
+})
+
+Tabs.Settings:Keybind({
+    Title = "快捷鍵",
+    Desc = "可更改",
+    Value = _G.CurrentKey,
+    Callback = function(value)
+        _G.CurrentKey = value
+        if not _G.KeyDisabled then Window:SetToggleKey(Enum.KeyCode[value]) end
+    end
+})
+
+Tabs.Settings:Toggle({
+    Title = "停用快捷鍵",
+    Desc = "開啟後將禁用快捷鍵",
+    Value = _G.KeyDisabled,
+    Callback = function(state)
+        _G.KeyDisabled = state
+        Window:SetToggleKey(state and nil or Enum.KeyCode[_G.CurrentKey])
+    end
+})
+
+Window:OnDestroy(function()
+    if AutoTapConnection then AutoTapConnection:Disconnect() end
+    StopWalking()
+    _G.AutoFarmEnabled = false
+    StopTraining()
+    SetAutoFarmStatus("已停用")
+    _G.ThrowFoodForAnimalsLoaded = nil
+end)
+
+-- 初始化狀態
+task.spawn(function()
+    task.wait()
+
+    -- 自動執行
+    if _G.AutoExecute then
+        if queue_on_teleport then
+            if not isfile("ThrowFoodForAnimals.file") then
+                writefile("ThrowFoodForAnimals.file", "true")
+            end
+
+            queue_on_teleport(ScriptLoadstring)
+        end
+    else
+        if queue_on_teleport and isfile("ThrowFoodForAnimals.file") then
+            delfile("ThrowFoodForAnimals.file")
+        end
+    end
+end)
