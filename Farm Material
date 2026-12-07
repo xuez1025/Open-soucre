@@ -1323,6 +1323,381 @@ local function GetWeaponsData()
     return { ok = true, weapons = weapons }
 end
 
+----------------------------------------
+-- 自製武器材料 GUI
+-- 不依賴 WindUI 分頁；換服後腳本載入即可直接顯示。
+----------------------------------------
+local WeaponMaterialGui = {
+    ScreenGui = nil,
+    Main = nil,
+    Toggle = nil,
+    Status = nil,
+    SwordCard = nil,
+    GunCard = nil,
+    RefreshCallback = nil,
+    Collapsed = false
+}
+local WeaponMaterialCardState = {}
+
+local function AddGuiCorner(instance, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius or 8)
+    corner.Parent = instance
+    return corner
+end
+
+local function AddGuiStroke(instance, color, transparency)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color or Color3.fromRGB(90, 100, 125)
+    stroke.Transparency = transparency or 0
+    stroke.Thickness = 1
+    stroke.Parent = instance
+    return stroke
+end
+
+local function GetWeaponGuiParent()
+    if typeof(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then return hui end
+    end
+    return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function CreateWeaponMaterialCard(parent, title, accentColor)
+    local card = Instance.new("Frame")
+    card.Name = title .. "Card"
+    card.Size = UDim2.new(1, 0, 0, 84)
+    card.BackgroundColor3 = Color3.fromRGB(30, 34, 45)
+    card.BorderSizePixel = 0
+    card.Parent = parent
+    AddGuiCorner(card, 8)
+    AddGuiStroke(card, accentColor, 0.45)
+
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Name = "Title"
+    titleLabel.Size = UDim2.new(1, -12, 0, 18)
+    titleLabel.Position = UDim2.fromOffset(6, 3)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.Text = title
+    titleLabel.TextColor3 = accentColor
+    titleLabel.TextSize = 11
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.Parent = card
+
+    local list = Instance.new("ScrollingFrame")
+    list.Name = "Materials"
+    list.Position = UDim2.fromOffset(6, 22)
+    list.Size = UDim2.new(1, -12, 1, -26)
+    list.BackgroundTransparency = 1
+    list.BorderSizePixel = 0
+    list.ScrollBarThickness = 3
+    list.ScrollBarImageColor3 = accentColor
+    list.CanvasSize = UDim2.new()
+    list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    list.Parent = card
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 1)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = list
+
+    WeaponMaterialCardState[card] = {
+        TitleLabel = titleLabel,
+        MaterialList = list
+    }
+    return card
+end
+
+local function CreateWeaponMaterialGui()
+    local parent = GetWeaponGuiParent()
+    if not parent then return false end
+
+    local oldGui = parent:FindFirstChild("FarmMaterialWeaponMaterialGui")
+    if oldGui then oldGui:Destroy() end
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "FarmMaterialWeaponMaterialGui"
+    screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
+    screenGui.DisplayOrder = 999
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.Parent = parent
+
+    local main = Instance.new("Frame")
+    main.Name = "Main"
+    main.Size = UDim2.fromOffset(315, 220)
+    main.Position = UDim2.new(1, -330, 0, 65)
+    main.BackgroundColor3 = Color3.fromRGB(20, 23, 31)
+    main.BorderSizePixel = 0
+    main.Active = true
+    main.Parent = screenGui
+    AddGuiCorner(main, 10)
+    AddGuiStroke(main, Color3.fromRGB(255, 145, 65), 0.15)
+
+    local header = Instance.new("Frame")
+    header.Name = "Header"
+    header.Size = UDim2.new(1, 0, 0, 32)
+    header.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
+    header.BorderSizePixel = 0
+    header.Active = true
+    header.Parent = main
+    AddGuiCorner(header, 10)
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -112, 1, 0)
+    title.Position = UDim2.fromOffset(9, 0)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.Text = "武器升級材料"
+    title.TextColor3 = Color3.fromRGB(255, 230, 185)
+    title.TextSize = 13
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = header
+
+    local status = Instance.new("TextLabel")
+    status.Name = "Status"
+    status.Size = UDim2.fromOffset(82, 32)
+    status.Position = UDim2.new(1, -177, 0, 0)
+    status.BackgroundTransparency = 1
+    status.Font = Enum.Font.Gotham
+    status.Text = "讀取中..."
+    status.TextColor3 = Color3.fromRGB(170, 180, 195)
+    status.TextSize = 9
+    status.TextXAlignment = Enum.TextXAlignment.Right
+    status.Parent = header
+
+    local refresh = Instance.new("TextButton")
+    refresh.Name = "Refresh"
+    refresh.Size = UDim2.fromOffset(23, 23)
+    refresh.Position = UDim2.new(1, -89, 0, 4)
+    refresh.BackgroundColor3 = Color3.fromRGB(65, 73, 95)
+    refresh.BorderSizePixel = 0
+    refresh.Font = Enum.Font.GothamBold
+    refresh.Text = "↻"
+    refresh.TextColor3 = Color3.fromRGB(255, 255, 255)
+    refresh.TextSize = 15
+    refresh.Parent = header
+    AddGuiCorner(refresh, 6)
+    refresh.MouseButton1Click:Connect(function()
+        if WeaponMaterialGui.RefreshCallback then
+            task.spawn(WeaponMaterialGui.RefreshCallback)
+        end
+    end)
+
+    local minimize = Instance.new("TextButton")
+    minimize.Name = "Minimize"
+    minimize.Size = UDim2.fromOffset(23, 23)
+    minimize.Position = UDim2.new(1, -61, 0, 4)
+    minimize.BackgroundColor3 = Color3.fromRGB(65, 73, 95)
+    minimize.BorderSizePixel = 0
+    minimize.Font = Enum.Font.GothamBold
+    minimize.Text = "—"
+    minimize.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minimize.TextSize = 15
+    minimize.Parent = header
+    AddGuiCorner(minimize, 6)
+
+    local close = Instance.new("TextButton")
+    close.Name = "Close"
+    close.Size = UDim2.fromOffset(23, 23)
+    close.Position = UDim2.new(1, -32, 0, 4)
+    close.BackgroundColor3 = Color3.fromRGB(120, 54, 60)
+    close.BorderSizePixel = 0
+    close.Font = Enum.Font.GothamBold
+    close.Text = "×"
+    close.TextColor3 = Color3.fromRGB(255, 255, 255)
+    close.TextSize = 15
+    close.Parent = header
+    AddGuiCorner(close, 6)
+
+    local content = Instance.new("Frame")
+    content.Name = "Content"
+    content.Position = UDim2.fromOffset(7, 38)
+    content.Size = UDim2.new(1, -14, 1, -45)
+    content.BackgroundTransparency = 1
+    content.Parent = main
+
+    local contentLayout = Instance.new("UIListLayout")
+    contentLayout.Padding = UDim.new(0, 4)
+    contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    contentLayout.Parent = content
+
+    local swordCard = CreateWeaponMaterialCard(content, "刀類", Color3.fromRGB(255, 190, 95))
+    local gunCard = CreateWeaponMaterialCard(content, "槍類", Color3.fromRGB(115, 205, 255))
+
+    local toggle = Instance.new("TextButton")
+    toggle.Name = "ShowButton"
+    toggle.Size = UDim2.fromOffset(120, 28)
+    toggle.Position = UDim2.new(1, -135, 0, 65)
+    toggle.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
+    toggle.BorderSizePixel = 0
+    toggle.Font = Enum.Font.GothamBold
+    toggle.Text = "顯示武器材料"
+    toggle.TextColor3 = Color3.fromRGB(255, 230, 185)
+    toggle.TextSize = 10
+    toggle.Visible = false
+    toggle.Parent = screenGui
+    AddGuiCorner(toggle, 8)
+    AddGuiStroke(toggle, Color3.fromRGB(255, 145, 65), 0.15)
+
+    local function SetCollapsed(collapsed)
+        WeaponMaterialGui.Collapsed = collapsed
+        content.Visible = not collapsed
+        main.Size = collapsed and UDim2.fromOffset(315, 32) or UDim2.fromOffset(315, 220)
+        minimize.Text = collapsed and "+" or "—"
+    end
+
+    minimize.MouseButton1Click:Connect(function()
+        SetCollapsed(not WeaponMaterialGui.Collapsed)
+    end)
+
+    close.MouseButton1Click:Connect(function()
+        main.Visible = false
+        toggle.Visible = true
+    end)
+
+    toggle.MouseButton1Click:Connect(function()
+        main.Visible = true
+        toggle.Visible = false
+    end)
+
+    -- 讓標題列可拖曳，滑鼠與觸控裝置都可用。
+    local dragging = false
+    local dragStart
+    local startPosition
+
+    header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPosition = main.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end)
+
+    WeaponMaterialGui.ScreenGui = screenGui
+    WeaponMaterialGui.Main = main
+    WeaponMaterialGui.Toggle = toggle
+    WeaponMaterialGui.Status = status
+    WeaponMaterialGui.SwordCard = swordCard
+    WeaponMaterialGui.GunCard = gunCard
+    WeaponMaterialGui.Collapsed = false
+    return true
+end
+
+local function ClearWeaponMaterialCard(card)
+    local state = card and WeaponMaterialCardState[card]
+    if not state or not state.MaterialList then return end
+    for _, child in ipairs(state.MaterialList:GetChildren()) do
+        if child:IsA("TextLabel") then child:Destroy() end
+    end
+end
+
+local function AddWeaponMaterialLine(card, text, color, height)
+    local state = card and WeaponMaterialCardState[card]
+    if not state or not state.MaterialList then return end
+    local line = Instance.new("TextLabel")
+    line.Size = UDim2.new(1, -2, 0, height or 16)
+    line.BackgroundTransparency = 1
+    line.Font = Enum.Font.Gotham
+    line.Text = text
+    line.TextColor3 = color or Color3.fromRGB(220, 225, 235)
+    line.TextSize = 10
+    line.TextWrapped = true
+    line.TextXAlignment = Enum.TextXAlignment.Left
+    line.TextYAlignment = Enum.TextYAlignment.Center
+    line.Parent = state.MaterialList
+    return line
+end
+
+local function RenderWeaponMaterialCard(card, weapons, emptyText)
+    if not card then return end
+    ClearWeaponMaterialCard(card)
+
+    if #weapons == 0 then
+        AddWeaponMaterialLine(card, emptyText, Color3.fromRGB(160, 170, 185), 16)
+        return
+    end
+
+    for _, weapon in ipairs(weapons) do
+        AddWeaponMaterialLine(card, "【" .. tostring(weapon.name) .. "】", Color3.fromRGB(255, 230, 185), 16)
+
+        if type(weapon.required) ~= "table" or #weapon.required == 0 then
+            AddWeaponMaterialLine(card, "✨ 已升級", Color3.fromRGB(120, 230, 150), 15)
+        else
+            for _, item in ipairs(weapon.required) do
+                if type(item) == "table" then
+                    local materialName = item.Name or item.Material or item.Item or "未知材料"
+                    local requiredAmount = tonumber(item.Required or item.Amount) or 0
+                    local ownedAmount = tonumber(item.Count) or 0
+                    local ready = ownedAmount >= requiredAmount
+                    local mark = ready and "✅" or "❌"
+                    local lineText = string.format(
+                        "%s  需要：%s  |  擁有：%s  %s",
+                        tostring(materialName),
+                        tostring(requiredAmount),
+                        tostring(ownedAmount),
+                        mark
+                    )
+                    AddWeaponMaterialLine(
+                        card,
+                        lineText,
+                        ready and Color3.fromRGB(145, 235, 165) or Color3.fromRGB(255, 145, 145),
+                        15
+                    )
+                end
+            end
+        end
+    end
+end
+
+local function UpdateWeaponMaterialGui(data)
+    if not WeaponMaterialGui.ScreenGui then return end
+
+    if not data or not data.ok then
+        WeaponMaterialGui.Status.Text = data and data.error or "等待資料..."
+        WeaponMaterialGui.Status.TextColor3 = Color3.fromRGB(255, 190, 120)
+        RenderWeaponMaterialCard(WeaponMaterialGui.SwordCard, {}, "等待刀類資料...")
+        RenderWeaponMaterialCard(WeaponMaterialGui.GunCard, {}, "等待槍類資料...")
+        return
+    end
+
+    local swords, guns = {}, {}
+    for _, weapon in ipairs(data.weapons or {}) do
+        local weaponType = string.lower(tostring(weapon.weaponType or ""))
+        if string.find(weaponType, "sword", 1, true) then
+            table.insert(swords, weapon)
+        elseif string.find(weaponType, "gun", 1, true) then
+            table.insert(guns, weapon)
+        end
+    end
+
+    RenderWeaponMaterialCard(WeaponMaterialGui.SwordCard, swords, "未偵測到刀類武器")
+    RenderWeaponMaterialCard(WeaponMaterialGui.GunCard, guns, "未偵測到槍類武器")
+    WeaponMaterialGui.Status.Text = "更新 " .. os.date("%H:%M:%S")
+    WeaponMaterialGui.Status.TextColor3 = Color3.fromRGB(170, 235, 180)
+end
+
 local function TryUpgradeTool(tool, targetType)
     local info = GetWeaponUpgradeInfo(tool, targetType)
     if not info or #info.required == 0 then return false end
@@ -2349,71 +2724,17 @@ Tabs.Auto:Dropdown({
     end
 })
 
-Tabs.Weapon:Section({ Title = "武器名稱" })
-
-local SwordParagraph = Tabs.Weapon:Paragraph({
-    Title = "刀類武器名稱（讀取中...）",
-    Desc = "等待資料讀取..."
-})
-
-local GunParagraph = Tabs.Weapon:Paragraph({
-    Title = "槍類武器名稱（讀取中...）",
-    Desc = "等待資料讀取..."
-})
+Tabs.Weapon:Section({ Title = "武器材料已移至獨立 GUI" })
 
 local function RenderWeaponsData()
     local data = GetWeaponsData()
-    if not data or not data.ok then return end
-
-    local swords, guns = {}, {}
-    for _, w in ipairs(data.weapons) do
-        if string.find(string.lower(w.weaponType), "sword") then
-            table.insert(swords, w)
-        elseif string.find(string.lower(w.weaponType), "gun") then
-            table.insert(guns, w)
-        end
-    end
-
-    local function ProcessWeapons(list)
-        if #list == 0 then return nil, nil end
-
-        local names = {}
-        local details = {}
-
-        for _, w in ipairs(list) do
-            table.insert(names, w.name)
-            if #list > 1 then
-                table.insert(details, string.format("【%s】\n材料：\n%s", w.name, w.requiredText))
-            else
-                table.insert(details, string.format("材料：\n%s", w.requiredText))
-            end
-        end
-
-        local titleText = table.concat(names, ", ")
-        local descText = table.concat(details, "\n\n")
-        return titleText, descText
-    end
-
-    -- 更新刀類 Paragraph
-    local swordTitle, swordDesc = ProcessWeapons(swords)
-    if swordTitle then
-        SwordParagraph:SetTitle(swordTitle)
-        SwordParagraph:SetDesc(swordDesc)
-    else
-        SwordParagraph:SetTitle("未偵測到刀類武器")
-        SwordParagraph:SetDesc("目前無可顯示數據。")
-    end
-
-    -- 更新槍類 Paragraph
-    local gunTitle, gunDesc = ProcessWeapons(guns)
-    if gunTitle then
-        GunParagraph:SetTitle(gunTitle)
-        GunParagraph:SetDesc(gunDesc)
-    else
-        GunParagraph:SetTitle("未偵測到槍類武器")
-        GunParagraph:SetDesc("目前無可顯示數據。")
-    end
+    UpdateWeaponMaterialGui(data)
+    return data
 end
+
+-- GUI 在換服後載入腳本時立即建立，不需要先進入武器升級分頁。
+CreateWeaponMaterialGui()
+WeaponMaterialGui.RefreshCallback = RenderWeaponsData
 
 -- UI 開關與區塊設置
 Tabs.Weapon:Section({ Title = "武器自動升級" })
@@ -2452,10 +2773,11 @@ AutoFarmGunToggle = Tabs.Weapon:Toggle({
 
 task.spawn(function()
     BindToolEvents(RenderWeaponsData)
-    
+
+    task.wait(0.5)
     while true do
         RenderWeaponsData()
-        task.wait()
+        task.wait(1)
     end
 end)
 
