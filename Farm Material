@@ -259,6 +259,36 @@ _G.isMovementActive = false
 --自動切換配置
 _G.AutoEquip_SelectedType = "Melee"
 
+local function NormalizeEquipType(value)
+    local compact = string.lower(tostring(value or ""))
+    compact = string.gsub(compact, "[%s%-%_]", "")
+
+    if compact == "melee" then return "Melee" end
+    if compact == "sword" then return "Sword" end
+    if compact == "gun" then return "Gun" end
+    if compact == "bloxfruit" or compact == "fruit" then return "Blox Fruit" end
+    return tostring(value or "")
+end
+
+local function GetToolEquipType(tool)
+    if not tool or not tool:IsA("Tool") then return "" end
+
+    -- 優先使用武器屬性，避免 ToolTip 顯示值錯誤時拿到其他配置。
+    for _, attributeName in ipairs({ "Type", "WeaponType", "ToolType" }) do
+        local attributeType = NormalizeEquipType(tool:GetAttribute(attributeName))
+        if attributeType == "Melee" or attributeType == "Blox Fruit"
+            or attributeType == "Sword" or attributeType == "Gun" then
+            return attributeType
+        end
+    end
+
+    return NormalizeEquipType(tool.ToolTip)
+end
+
+local function IsToolEquipType(tool, expectedType)
+    return GetToolEquipType(tool) == NormalizeEquipType(expectedType)
+end
+
 --大佛
 _G.BuddhaMode = "普通模式"
 
@@ -390,7 +420,7 @@ end
 
 local ScriptLoadstring = [[if isfile("FarmMaterial.file") then
     if readfile("FarmMaterial.file") == "true" then
-        loadstring(game:HttpGet("https://rjr-loader.top/script/farmmaterial"))()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/xuez1025/Open-soucre/refs/heads/main/Farm%20Material"))()
     end
 end]]
 
@@ -506,6 +536,7 @@ end
 
 local InitialConfig = CollectConfig()
 LoadConfig()
+_G.AutoEquip_SelectedType = NormalizeEquipType(_G.AutoEquip_SelectedType)
 ConfigReady = true
 
 task.spawn(function()
@@ -1060,20 +1091,27 @@ end)
 --自動切換配置
 local function equipByType(toolType, saveSelection)
     if not _G.AutoTrackNPC then return end
+    local expectedType = NormalizeEquipType(toolType)
     if saveSelection ~= false then
-        _G.AutoEquip_SelectedType = toolType
+        _G.AutoEquip_SelectedType = expectedType
     end
 
     local char = LocalPlayer.Character
     local hum  = char and char:FindFirstChildOfClass("Humanoid")
     if not char or not hum or hum.Health <= 0 then return end
 
-    for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
-        if tool:IsA("Tool") and tool.ToolTip == toolType then
-            hum:EquipTool(tool) -- 讓角色裝備該武器
-            break
+    local containers = { LocalPlayer.Backpack, char }
+    for _, container in ipairs(containers) do
+        if container then
+            for _, tool in ipairs(container:GetChildren()) do
+                if IsToolEquipType(tool, expectedType) then
+                    hum:EquipTool(tool) -- 讓角色裝備指定配置
+                    return true
+                end
+            end
         end
     end
+    return false
 end
 
 local function monitorCurrentTool()
@@ -1090,8 +1128,8 @@ local function monitorCurrentTool()
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 if hum then
                     local tool = hum:FindFirstChildOfClass("Tool") -- 取得當前手上拿著的武器
-                    local targetType = AutoFarmEquipType or _G.AutoEquip_SelectedType
-                    if not tool or tool.ToolTip ~= targetType then
+                    local targetType = NormalizeEquipType(AutoFarmEquipType or _G.AutoEquip_SelectedType)
+                    if not tool or not IsToolEquipType(tool, targetType) then
                         equipByType(targetType, AutoFarmEquipType == nil)
                     end
                 end
@@ -2337,14 +2375,16 @@ end
 Tabs.Weapon:Section({ Title = "武器自動升級" })
 
 Tabs.Weapon:Button({
-    Title = "升級刀",
+    Title = "升級刀一次",
+    Desc = "只檢查並升級一次，不會循環",
     Callback = function()
         UpgradeWeaponsOnce("Sword", RenderWeaponsData)
     end
 })
 
 Tabs.Weapon:Button({
-    Title = "升級槍",
+    Title = "升級槍一次",
+    Desc = "只檢查並升級一次，不會循環",
     Callback = function()
         UpgradeWeaponsOnce("Gun", RenderWeaponsData)
     end
