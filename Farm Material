@@ -206,7 +206,7 @@ end)
 --------------------------
 -- WindUI 載入
 --------------------------
-local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/realkismile/RJRHub/refs/heads/main/UI"))()
 
 local Window = WindUI:CreateWindow({
     Title         = "Farm Material",
@@ -263,10 +263,15 @@ _G.AutoEquip_SelectedType = "Melee"
 _G.BuddhaMode = "普通模式"
 
 --世界檢測
-local World1 = game.PlaceId == 2753915549 or game.PlaceId == 85211729168715
-local World2 = game.PlaceId == 4442272183 or game.PlaceId == 79091703265657
-local World3 = game.PlaceId == 7449423635 or game.PlaceId == 100117331123089
-local CurrentWorld = World1 and 1 or World2 and 2 or World3 and 3 or 0
+local function GetCurrentWorld()
+    local PlaceId = game.PlaceId
+    local isWorld1 = (PlaceId == 2753915549 or PlaceId == 85211729168715)
+    local isWorld2 = (PlaceId == 4442272183 or PlaceId == 79091703265657)
+    local isWorld3 = (PlaceId == 7449423635 or PlaceId == 100117331123089)
+    return isWorld1 and 1 or isWorld2 and 2 or isWorld3 and 3 or 0
+end
+
+local CurrentWorld = GetCurrentWorld()
 
 --材料掛機
 _G.SelectedMaterial = ""
@@ -305,7 +310,7 @@ local MaterialFarm = {
 }
 
 local function GetMaterialFarmConfig(name)
-    local list = MaterialFarm[CurrentWorld]
+    local list = MaterialFarm[GetCurrentWorld()]
     if not name or not list then return nil end
     for _, mat in ipairs(list) do
         -- 支援「中文(English)」顯示名稱 或 純中文名稱
@@ -341,8 +346,9 @@ task.spawn(function()
 end)
 
 --武器升級
-_G.AutoUpgradeSword = false
-_G.AutoUpgradeGun = false
+-- 升級本身改由一次性 Button 執行，不再使用循環旗標。
+_G.AutoFarmSwordUpgrade = false
+_G.AutoFarmGunUpgrade = false
 
 --選擇陣營
 _G.SelectTeam = "Marines"
@@ -426,8 +432,8 @@ local ConfigKeys = {
     "AutoV4_Enabled",
     "AutoKenEnabled",
     "RemoveKenEffectEnabled",
-    "AutoUpgradeSword",
-    "AutoUpgradeGun",
+    "AutoFarmSwordUpgrade",
+    "AutoFarmGunUpgrade",
     "LowVisualMode",
     "AutoExecute",
     "AntiAFK_ENABLED",
@@ -858,116 +864,6 @@ task.spawn(function()
     end
 end)
 
--- 捷徑傳送邏輯（傳送門）
-_G.FruitFlySpeed = 300
-_G.Fruit_BlockedEntrances = {}
-_G.Fruit_LastTeleportTicks = {}
-_G.Fruit_TeleportFails = {}
-_G.Fruit_TeleportPauseUntil =  0
-
-local function GetCurrentWorldEntrances()
-    local pool = {}
-    local pid = game.PlaceId
-
-    -- 一海 (First Sea)
-    if table.find({2753915549, 85211729168715}, pid) then
-        pool = {
-            { Arg = Vector3.new(61163.85,  11.68,   1819.78), Dest = Vector3.new(61164,   5,    1820)  },
-            { Arg = Vector3.new(3864.68,    6.73,  -1926.21), Dest = Vector3.new(3865,    5,   -1926)  },
-            { Arg = Vector3.new(-4607.82,  874.39, -1667.55), Dest = Vector3.new(-4608,  873, -1668)  },
-            { Arg = Vector3.new(-7894.61, 5547.14,  -380.29), Dest = Vector3.new(-7895, 5546,  -380)  },
-        }
-    -- 二海 (Second Sea)
-    elseif table.find({4442272183, 79091703265657}, pid) then
-        pool = {
-            { Arg = Vector3.new(2285,   15,   882),   Dest = Vector3.new(2285,   15,   882)  },
-            { Arg = Vector3.new(-380,  350,   630),   Dest = Vector3.new(-380,  350,   630)  },
-            { Arg = Vector3.new(924,   125, 32882),   Dest = Vector3.new(924,   125, 32882)  },
-            { Arg = Vector3.new(-6491, 116,  -107),   Dest = Vector3.new(-6491, 116,  -107)  },
-        }
-    -- 三海 (Third Sea)
-    elseif table.find({7449423635, 100117331123089}, pid) then
-        pool = {
-            { Arg = Vector3.new(5678,    1013,  -312), Dest = Vector3.new(5678,    1013,  -312)  },
-            { Arg = Vector3.new(-12551,  337,  -7507), Dest = Vector3.new(-12551,  337,  -7507)  },
-            { Arg = Vector3.new(-5038,   315,  -3135), Dest = Vector3.new(-5038,   315,  -3135)  },
-            { Arg = Vector3.new(-5098,   317,  -3179), Dest = Vector3.new(-16813,   58,    305)  },
-        }
-    end
-    return pool
-end
-
-local function GetBestEntrance(myPos, targetPos)
-    local distToFruit = (targetPos - myPos).Magnitude
-    
-    if distToFruit < 300 then return nil end
-
-    local directFlightTime = distToFruit / _G.FruitFlySpeed
-    local bestEntrance = nil
-    local bestTotalTime = directFlightTime
-    local teleportPenalty = 1.5 -- 傳送讀條/載入的時間懲罰（秒）
-    local pool = GetCurrentWorldEntrances()
-
-    for _, e in ipairs(pool) do
-        if _G.Fruit_BlockedEntrances[e.Arg] then continue end
-
-        local destDistToFruit = (e.Dest - targetPos).Magnitude
-        local totalTimeViaPortal = (destDistToFruit / _G.FruitFlySpeed) + teleportPenalty
-
-        if totalTimeViaPortal < bestTotalTime then
-            if (distToFruit - destDistToFruit) > 150 then
-                bestTotalTime = totalTimeViaPortal
-                bestEntrance = e
-            end
-        end
-    end
-
-    return bestEntrance
-end
-
-local function TryTeleportEntrance(bestEntrance, myHRP)
-    local lastTime = _G.Fruit_LastTeleportTicks[bestEntrance.Arg] or 0
-    
-    if os.clock() - lastTime > 4 then
-        _G.Fruit_LastTeleportTicks[bestEntrance.Arg] = os.clock()
-        _G.Fruit_TeleportPauseUntil = os.clock() + 1.2 -- 暫停飛行移動 1.2 秒
-
-        if _G.Fruit_LinearVelocity then
-            _G.Fruit_LinearVelocity.VectorVelocity = Vector3.zero
-        end
-        myHRP.AssemblyLinearVelocity = Vector3.zero
-
-        local preDist = (myHRP.Position - bestEntrance.Dest).Magnitude
-
-        task.spawn(function()
-            pcall(function()
-                local commF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
-                commF:InvokeServer("requestEntrance", bestEntrance.Arg)
-            end)
-        end)
-
-        task.spawn(function()
-            task.wait(1.5)
-            local c = LocalPlayer.Character
-            local hrp = c and c:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                local postDist = (hrp.Position - bestEntrance.Dest).Magnitude
-                -- 若傳送後位置沒有明顯靠近目的地
-                if postDist > 150 and postDist >= preDist * 0.5 then
-                    local fails = (_G.Fruit_TeleportFails[bestEntrance.Arg] or 0) + 1
-                    _G.Fruit_TeleportFails[bestEntrance.Arg] = fails
-                    -- 失敗達到 3 次則加入黑名單，不再使用該入口
-                    if fails >= 3 then
-                        _G.Fruit_BlockedEntrances[bestEntrance.Arg] = true
-                    end
-                end
-            end
-        end)
-        return true
-    end
-    return false
-end
-
 local lastTweenTargetPos = nil
 
 RunService.Heartbeat:Connect(function()
@@ -1016,22 +912,6 @@ RunService.Heartbeat:Connect(function()
         elseif #matConfig.Positions > 0 then
             local curIndex = matConfig.CoordIndex or 1
             local pos = matConfig.Positions[curIndex]
-
-            if os.clock() < _G.Fruit_TeleportPauseUntil then
-                if _G.isMovementActive then
-                    globalStopTween()
-                    lastTweenTargetPos = nil
-                end
-                return
-            end
-            local bestEntrance = GetBestEntrance(hrp.Position, pos)
-            if bestEntrance and TryTeleportEntrance(bestEntrance, hrp) then
-                if _G.isMovementActive then
-                    globalStopTween()
-                    lastTweenTargetPos = nil
-                end
-                return
-            end
 
             tpos = Vector3.new(pos.X, pos.Y + _G.HoverHeight, pos.Z)
 
@@ -1262,15 +1142,55 @@ local function ParseOnlyRequiredMaterials(requiredList)
 end
 
 local isFetching = false
+local function GetUpgradeRemote()
+    local modules = ReplicatedStorage:FindFirstChild("Modules")
+    local netFolder = modules and modules:FindFirstChild("Net")
+    return netFolder and netFolder:FindFirstChild("RF/EnchantInvoke")
+end
+
+local function IsWeaponTypeMatch(rawType, targetType)
+    local loweredType = string.lower(tostring(rawType or ""))
+    if targetType == "Sword" then
+        return loweredType == "sword" or string.find(loweredType, "sword", 1, true) ~= nil
+    elseif targetType == "Gun" then
+        return loweredType == "gun" or string.find(loweredType, "gun", 1, true) ~= nil
+    end
+    return loweredType == "sword"
+        or loweredType == "gun"
+        or string.find(loweredType, "sword", 1, true) ~= nil
+        or string.find(loweredType, "gun", 1, true) ~= nil
+end
+
+local function GetWeaponUpgradeInfo(tool, targetType)
+    local enchantInvoke = GetUpgradeRemote()
+    if not enchantInvoke or not tool or not tool:IsA("Tool") then return nil end
+
+    local success, result = pcall(function()
+        return enchantInvoke:InvokeServer("CheckUpgrades", tool)
+    end)
+    if not success or type(result) ~= "table" then return nil end
+
+    local resultData = type(result.Result) == "table" and result.Result or {}
+    local rawType = resultData.Type or tool:GetAttribute("Type") or ""
+    if not IsWeaponTypeMatch(rawType, targetType) then return nil end
+
+    local requiredList = result.required or result.Required or {}
+    if type(requiredList) ~= "table" then requiredList = {} end
+
+    return {
+        tool = tool,
+        name = resultData.Name or tool.Name,
+        weaponType = rawType,
+        required = requiredList,
+        raw = result
+    }
+end
+
 local function GetWeaponsData()
     if isFetching then return { ok = false, error = "正在讀取中" } end
     isFetching = true
 
-    local modules = ReplicatedStorage:FindFirstChild("Modules")
-    local netFolders = modules and modules:FindFirstChild("Net")
-    local enchantInvoke = netFolders and netFolders:FindFirstChild("RF/EnchantInvoke")
-
-    if not enchantInvoke then
+    if not GetUpgradeRemote() then
         isFetching = false
         return { ok = false, error = "找不到 Upgrade Remote (RF/EnchantInvoke)" }
     end
@@ -1279,22 +1199,14 @@ local function GetWeaponsData()
     local weapons = {}
 
     for _, tool in ipairs(tools) do
-        local success, result = pcall(function()
-            return enchantInvoke:InvokeServer("CheckUpgrades", tool)
-        end)
-
-        if success and type(result) == "table" then
-            local resultData = result.Result or {}
-            local rawType = resultData.Type or tool:GetAttribute("Type") or ""
-
-            -- 過濾 Sword (刀) 或 Gun (槍)
-            if rawType == "Sword" or rawType == "Gun" or string.find(string.lower(rawType), "sword") or string.find(string.lower(rawType), "gun") then
-                table.insert(weapons, {
-                    name = resultData.Name or tool.Name,
-                    weaponType = rawType,
-                    requiredText = ParseOnlyRequiredMaterials(result.required or result.Required or {})
-                })
-            end
+        local info = GetWeaponUpgradeInfo(tool)
+        if info then
+            table.insert(weapons, {
+                name = info.name,
+                weaponType = info.weaponType,
+                required = info.required,
+                requiredText = ParseOnlyRequiredMaterials(info.required)
+            })
         end
     end
 
@@ -1303,83 +1215,41 @@ local function GetWeaponsData()
 end
 
 local function TryUpgradeTool(tool, targetType)
-    local modules = ReplicatedStorage:FindFirstChild("Modules")
-    local netFolder = modules and modules:FindFirstChild("Net")
-    local enchantRemote = netFolder and netFolder:FindFirstChild("RF/EnchantInvoke")
-    
+    local info = GetWeaponUpgradeInfo(tool, targetType)
+    if not info or #info.required == 0 then return false end
+
+    for _, item in ipairs(info.required) do
+        if type(item) == "table" then
+            local reqNum = tonumber(item.Required or item.Amount) or 0
+            local hasNum = tonumber(item.Count) or 0
+            if hasNum < reqNum then return false end
+        end
+    end
+
+    local enchantRemote = GetUpgradeRemote()
     if not enchantRemote then return false end
 
-    local success, result = pcall(function()
-        return enchantRemote:InvokeServer("CheckUpgrades", tool)
+    local upgSuccess = pcall(function()
+        return enchantRemote:InvokeServer("Upgrade", tool)
     end)
 
-    if success and type(result) == "table" then
-        local resultData = result.Result or {}
-        local rawType = resultData.Type or tool:GetAttribute("Type") or ""
-        local requiredList = result.required or result.Required or {}
-
-        local isMatch = false
-        if targetType == "Sword" and (rawType == "Sword" or string.find(string.lower(rawType), "sword")) then
-            isMatch = true
-        elseif targetType == "Gun" and (rawType == "Gun" or string.find(string.lower(rawType), "gun")) then
-            isMatch = true
-        end
-
-        if not isMatch then return false end
-
-        if type(requiredList) ~= "table" or #requiredList == 0 then
-            return false
-        end
-
-        local canUpgrade = true
-        for _, item in ipairs(requiredList) do
-            if type(item) == "table" then
-                local reqNum = tonumber(item.Required or item.Amount) or 0
-                local hasNum = tonumber(item.Count) or 0
-                
-                if hasNum < reqNum then
-                    canUpgrade = false
-                    break
-                end
-            end
-        end
-
-        if not canUpgrade then
-            return false
-        end
-
-        local upgSuccess = pcall(function()
-            return enchantRemote:InvokeServer("Upgrade", tool)
-        end)
-
-        if upgSuccess then
-            return true, tool.Name -- 升級成功
-        end
+    if upgSuccess then
+        return true, info.name or tool.Name -- 升級成功
     end
     return false
 end
 
-local function runUpgradeProcess(onUpgraded)
+local function UpgradeWeaponsOnce(targetType, onUpgraded)
     pcall(function()
         local tools = GetPlayerTools()
         local didUpgrade = false
         local upgradedNames = {}
 
         for _, tool in ipairs(tools) do
-            if _G.AutoUpgradeSword then
-                local ok, name = TryUpgradeTool(tool, "Sword")
-                if ok then
-                    didUpgrade = true
-                    table.insert(upgradedNames, name or tool.Name)
-                end
-            end
-            
-            if _G.AutoUpgradeGun then
-                local ok, name = TryUpgradeTool(tool, "Gun")
-                if ok then
-                    didUpgrade = true
-                    table.insert(upgradedNames, name or tool.Name)
-                end
+            local ok, name = TryUpgradeTool(tool, targetType)
+            if ok then
+                didUpgrade = true
+                table.insert(upgradedNames, name or tool.Name)
             end
         end
 
@@ -1408,16 +1278,299 @@ local function runUpgradeProcess(onUpgraded)
     end)
 end
 
-local autoUpgradeThread = nil
-local function StartAutoUpgradeLoop(onUpgraded)
-    if autoUpgradeThread then return end
-    autoUpgradeThread = task.spawn(function()
-        while _G.AutoUpgradeSword or _G.AutoUpgradeGun do
-            runUpgradeProcess(onUpgraded)
-            task.wait(1) -- 改為每 1 秒自動檢測與升級
+-- 自動刷材料並升級
+local AutoFarmSwordToggle = nil
+local AutoFarmGunToggle = nil
+local AutoFarmToggleSyncing = false
+local AutoMaterialThread = nil
+local AutoMaterialContext = nil
+local SetAutoFarmState
+local EnsureAutoMaterialLoop
+
+local function NormalizeMaterialName(value)
+    local name = string.lower(tostring(value or ""))
+    name = string.gsub(name, "^%s+", "")
+    name = string.gsub(name, "%s+$", "")
+    return name
+end
+
+local function FindMaterialFarmConfigByName(name, preferredWorld)
+    local wanted = NormalizeMaterialName(name)
+    local worlds = {}
+
+    if preferredWorld and MaterialFarm[preferredWorld] then
+        table.insert(worlds, preferredWorld)
+    end
+    for world = 1, 3 do
+        if world ~= preferredWorld then
+            table.insert(worlds, world)
         end
-        autoUpgradeThread = nil
+    end
+
+    for _, world in ipairs(worlds) do
+        for _, mat in ipairs(MaterialFarm[world] or {}) do
+            local displayName = mat.Name .. "(" .. mat.En .. ")"
+            if wanted == NormalizeMaterialName(mat.Name)
+                or wanted == NormalizeMaterialName(mat.En)
+                or wanted == NormalizeMaterialName(displayName) then
+                return mat, world
+            end
+        end
+    end
+
+    return nil, nil
+end
+
+local function FindRequiredMaterial(requiredList, materialName)
+    local wanted = NormalizeMaterialName(materialName)
+    if type(requiredList) ~= "table" then return nil end
+
+    for _, item in ipairs(requiredList) do
+        if type(item) == "table" then
+            local itemName = item.Name or item.Material or item.Item
+            if NormalizeMaterialName(itemName) == wanted then
+                return item
+            end
+        end
+    end
+    return nil
+end
+
+local function GetRequiredAmount(item)
+    if type(item) ~= "table" then return 0, 0 end
+    return tonumber(item.Required or item.Amount) or 0, tonumber(item.Count) or 0
+end
+
+local function TravelToWorld(world)
+    local currentWorld = GetCurrentWorld()
+    if currentWorld == world then return true end
+
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return false end
+
+    local travelCommand = ({
+        [1] = "TravelMain",
+        [2] = "TravelDressrosa",
+        [3] = "TravelZou"
+    })[world]
+    if not travelCommand then return false end
+
+    local ok = pcall(function()
+        commF:InvokeServer(travelCommand)
     end)
+    if not ok then return false end
+
+    local deadline = tick() + 10
+    while tick() < deadline do
+        if GetCurrentWorld() == world then return true end
+        task.wait(0.25)
+    end
+    return GetCurrentWorld() == world
+end
+
+local function SetToggleComponentValue(component, value)
+    if not component or AutoFarmToggleSyncing then return end
+
+    local methodNames = { "SetValue", "SetState", "SetToggle", "settoggle" }
+    for _, methodName in ipairs(methodNames) do
+        local ok, method = pcall(function()
+            return component[methodName]
+        end)
+        if ok and type(method) == "function" then
+            AutoFarmToggleSyncing = true
+            pcall(function()
+                method(component, value, false)
+            end)
+            AutoFarmToggleSyncing = false
+            return
+        end
+    end
+end
+
+local function GetAutoFarmToggle(targetType)
+    return targetType == "Sword" and AutoFarmSwordToggle or AutoFarmGunToggle
+end
+
+local function IsAutoFarmEnabled(targetType)
+    return targetType == "Sword" and _G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade
+end
+
+local function CaptureAutoMaterialContext()
+    if AutoMaterialContext then return end
+    AutoMaterialContext = {
+        SelectedMaterial = _G.SelectedMaterial,
+        MaterialQuestEnabled = _G.MaterialQuestEnabled,
+        AutoTrackNPC = _G.AutoTrackNPC,
+        BringMob = _G.BringMob,
+        AutoEquip_SelectedType = _G.AutoEquip_SelectedType
+    }
+end
+
+local function RestoreAutoMaterialContext()
+    if not AutoMaterialContext then return end
+
+    _G.SelectedMaterial = AutoMaterialContext.SelectedMaterial
+    _G.MaterialQuestEnabled = AutoMaterialContext.MaterialQuestEnabled
+    _G.AutoTrackNPC = AutoMaterialContext.AutoTrackNPC
+    _G.BringMob = AutoMaterialContext.BringMob
+    _G.AutoEquip_SelectedType = AutoMaterialContext.AutoEquip_SelectedType
+    AutoMaterialContext = nil
+
+    if not _G.AutoTrackNPC then
+        globalStopTween()
+    end
+end
+
+local function ApplyAutoMaterialContext(targetType, matConfig)
+    CaptureAutoMaterialContext()
+    _G.SelectedMaterial = matConfig.Name .. "(" .. matConfig.En .. ")"
+    _G.MaterialQuestEnabled = true
+    _G.AutoTrackNPC = true
+    _G.BringMob = true
+    _G.AutoEquip_SelectedType = targetType
+end
+
+local function NotifyAutoFarmStopped(targetType, content)
+    SetAutoFarmState(targetType, false, true)
+    if content then
+        WindUI:Notify({ Title = "自動升級", Content = content, Duration = 3 })
+    end
+end
+
+local function ProcessAutoMaterialUpgrade(targetType)
+    if not IsAutoFarmEnabled(targetType) then return end
+
+    local targetInfo = nil
+    for _, tool in ipairs(GetPlayerTools()) do
+        targetInfo = GetWeaponUpgradeInfo(tool, targetType)
+        if targetInfo then break end
+    end
+
+    if not targetInfo then
+        NotifyAutoFarmStopped(targetType, targetType == "Sword" and "找不到可升級的刀，已關閉自動刷刀材料" or "找不到可升級的槍，已關閉自動刷槍材料")
+        return
+    end
+
+    if #targetInfo.required == 0 then
+        NotifyAutoFarmStopped(targetType, targetInfo.name .. " 已升級，已關閉對應自動功能")
+        return
+    end
+
+    for _, requiredItem in ipairs(targetInfo.required) do
+        if not IsAutoFarmEnabled(targetType) then return end
+        if type(requiredItem) ~= "table" then continue end
+
+        local materialName = requiredItem.Name or requiredItem.Material or requiredItem.Item
+        local requiredAmount, ownedAmount = GetRequiredAmount(requiredItem)
+        if not materialName or ownedAmount >= requiredAmount then continue end
+
+        local matConfig, materialWorld = FindMaterialFarmConfigByName(materialName, GetCurrentWorld())
+        if not matConfig or not materialWorld then
+            NotifyAutoFarmStopped(targetType, "找不到材料「" .. tostring(materialName) .. "」的刷取設定，已關閉自動功能")
+            return
+        end
+
+        if GetCurrentWorld() ~= materialWorld then
+            WindUI:Notify({
+                Title = "自動升級",
+                Content = "正在前往" .. tostring(materialWorld) .. "海刷取「" .. tostring(materialName) .. "」",
+                Duration = 3
+            })
+            if not TravelToWorld(materialWorld) then
+                return
+            end
+        end
+
+        ApplyAutoMaterialContext(targetType, matConfig)
+
+        while IsAutoFarmEnabled(targetType) do
+            local refreshedInfo = GetWeaponUpgradeInfo(targetInfo.tool, targetType)
+            if not refreshedInfo then return end
+            if #refreshedInfo.required == 0 then break end
+
+            local refreshedItem = FindRequiredMaterial(refreshedInfo.required, materialName)
+            if not refreshedItem then break end
+
+            local refreshedRequired, refreshedOwned = GetRequiredAmount(refreshedItem)
+            if refreshedOwned >= refreshedRequired then break end
+            task.wait(0.75)
+        end
+    end
+
+    if not IsAutoFarmEnabled(targetType) then return end
+
+    local finalInfo = GetWeaponUpgradeInfo(targetInfo.tool, targetType)
+    if not finalInfo then return end
+    if #finalInfo.required == 0 then
+        NotifyAutoFarmStopped(targetType, finalInfo.name .. " 已升級，已關閉對應自動功能")
+        return
+    end
+
+    local allMaterialsReady = true
+    for _, item in ipairs(finalInfo.required) do
+        local requiredAmount, ownedAmount = GetRequiredAmount(item)
+        if ownedAmount < requiredAmount then
+            allMaterialsReady = false
+            break
+        end
+    end
+
+    if allMaterialsReady then
+        local upgraded, weaponName = TryUpgradeTool(finalInfo.tool, targetType)
+        if upgraded then
+            NotifyAutoFarmStopped(targetType, (weaponName or finalInfo.name) .. " 升級完成")
+        end
+    end
+end
+
+EnsureAutoMaterialLoop = function()
+    if AutoMaterialThread then return end
+    if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) then return end
+
+    CaptureAutoMaterialContext()
+    AutoMaterialThread = task.spawn(function()
+        while _G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade do
+            if _G.AutoFarmSwordUpgrade then
+                ProcessAutoMaterialUpgrade("Sword")
+            end
+            if _G.AutoFarmGunUpgrade then
+                ProcessAutoMaterialUpgrade("Gun")
+            end
+            task.wait(0.4)
+        end
+
+        AutoMaterialThread = nil
+        RestoreAutoMaterialContext()
+    end)
+end
+
+SetAutoFarmState = function(targetType, state, quiet)
+    local key = targetType == "Sword" and "AutoFarmSwordUpgrade" or "AutoFarmGunUpgrade"
+    local toggle = GetAutoFarmToggle(targetType)
+
+    if state and not _G[key] then
+        CaptureAutoMaterialContext()
+    end
+    _G[key] = state
+
+    if not state then
+        SetToggleComponentValue(toggle, false)
+        if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) and not AutoMaterialThread then
+            RestoreAutoMaterialContext()
+        end
+    elseif EnsureAutoMaterialLoop then
+        EnsureAutoMaterialLoop()
+    end
+
+    if not quiet then
+        local label = targetType == "Sword" and "刀" or "槍"
+        WindUI:Notify({
+            Title = "自動升級",
+            Content = state and ("已開啟自動刷" .. label .. "材料並升級") or ("已關閉自動刷" .. label .. "材料並升級"),
+            Duration = 3
+        })
+    end
 end
 
 local function BindToolEvents(onToolChanged)
@@ -1463,7 +1616,7 @@ local function BindToolEvents(onToolChanged)
 
     LocalPlayer.CharacterAdded:Connect(function(newChar)
         BindCharacter(newChar)
-        task.wait(1)
+        task.wait()
         NotifyChanged()
     end)
 end
@@ -2147,31 +2300,35 @@ end
 -- UI 開關與區塊設置
 Tabs.Weapon:Section({ Title = "武器自動升級" })
 
-Tabs.Weapon:Toggle({
-    Title = "自動升級刀",
-    Value = _G.AutoUpgradeSword,
-    Callback = function(state)
-        _G.AutoUpgradeSword = state
-        if state then
-            StartAutoUpgradeLoop(RenderWeaponsData)
-            WindUI:Notify({ Title = "通知", Content = "已開啟自動升級刀", Duration = 3 })
-        else
-            WindUI:Notify({ Title = "通知", Content = "已關閉自動升級刀", Duration = 3 })
-        end
+Tabs.Weapon:Button({
+    Title = "升級刀",
+    Callback = function()
+        UpgradeWeaponsOnce("Sword", RenderWeaponsData)
     end
 })
 
-Tabs.Weapon:Toggle({
-    Title = "自動升級槍",
-    Value = _G.AutoUpgradeGun,
+Tabs.Weapon:Button({
+    Title = "升級槍",
+    Callback = function()
+        UpgradeWeaponsOnce("Gun", RenderWeaponsData)
+    end
+})
+
+AutoFarmSwordToggle = Tabs.Weapon:Toggle({
+    Title = "自動刷刀材料並自動升級",
+    Value = _G.AutoFarmSwordUpgrade,
     Callback = function(state)
-        _G.AutoUpgradeGun = state
-        if state then
-            StartAutoUpgradeLoop(RenderWeaponsData)
-            WindUI:Notify({ Title = "通知", Content = "已開啟自動升級槍", Duration = 3 })
-        else
-            WindUI:Notify({ Title = "通知", Content = "已關閉自動升級槍", Duration = 3 })
-        end
+        if AutoFarmToggleSyncing then return end
+        SetAutoFarmState("Sword", state)
+    end
+})
+
+AutoFarmGunToggle = Tabs.Weapon:Toggle({
+    Title = "自動刷槍材料並自動升級",
+    Value = _G.AutoFarmGunUpgrade,
+    Callback = function(state)
+        if AutoFarmToggleSyncing then return end
+        SetAutoFarmState("Gun", state)
     end
 })
 
@@ -2180,12 +2337,12 @@ task.spawn(function()
     
     while true do
         RenderWeaponsData()
-        if _G.AutoUpgradeSword or _G.AutoUpgradeGun then
-            StartAutoUpgradeLoop(RenderWeaponsData)
-        end
-        task.wait(1)
+        task.wait()
     end
 end)
+
+-- 配置載入後若自動刷材料功能為開啟，啟動唯一的自動流程。
+EnsureAutoMaterialLoop()
 
 ----------------------------------------------------------------
 -- [ UI 介面 ] Webhook 分頁
