@@ -272,6 +272,7 @@ local function GetCurrentWorld()
 end
 
 local CurrentWorld = GetCurrentWorld()
+local AutoFarmEquipType = nil
 
 --材料掛機
 _G.SelectedMaterial = ""
@@ -553,7 +554,7 @@ local function SendWebhookMessage(url, content)
 end
 
 -- 使用 Discord Embed 讓訊息更美觀
-local function SendWebhookEmbed(url, weaponName)
+local function SendWebhookEmbed(url, weaponName, embedTitle, embedColor)
     if not url or url == "" then return false end
     local requestFunc = (syn and syn.request) or (http and http.request) or http_request or request
     if not requestFunc then return false end
@@ -561,9 +562,9 @@ local function SendWebhookEmbed(url, weaponName)
     local payload = HttpService:JSONEncode({
         ["username"] = "Xu-hub",
         ["embeds"] = {{
-            ["title"] = "✅ 武器已升級",
+            ["title"] = embedTitle or "✅ 武器已升級",
             ["description"] = "```\n" .. weaponName .. "\n```",
-            ["color"] = 0x7F00FF,
+            ["color"] = embedColor or 0x7F00FF,
             ["footer"] = {
                 ["text"] = "Xu-hub | " .. os.date("%Y-%m-%d %H:%M:%S")
             }
@@ -1057,9 +1058,11 @@ task.spawn(function()
 end)
 
 --自動切換配置
-local function equipByType(toolType)
+local function equipByType(toolType, saveSelection)
     if not _G.AutoTrackNPC then return end
-    _G.AutoEquip_SelectedType = toolType
+    if saveSelection ~= false then
+        _G.AutoEquip_SelectedType = toolType
+    end
 
     local char = LocalPlayer.Character
     local hum  = char and char:FindFirstChildOfClass("Humanoid")
@@ -1087,8 +1090,9 @@ local function monitorCurrentTool()
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 if hum then
                     local tool = hum:FindFirstChildOfClass("Tool") -- 取得當前手上拿著的武器
-                    if not tool or tool.ToolTip ~= _G.AutoEquip_SelectedType then
-                        equipByType(_G.AutoEquip_SelectedType)
+                    local targetType = AutoFarmEquipType or _G.AutoEquip_SelectedType
+                    if not tool or tool.ToolTip ~= targetType then
+                        equipByType(targetType, AutoFarmEquipType == nil)
                     end
                 end
             end
@@ -1416,6 +1420,7 @@ local function CaptureAutoMaterialContext()
 end
 
 local function RestoreAutoMaterialContext()
+    AutoFarmEquipType = nil
     if not AutoMaterialContext then return end
 
     _G.SelectedMaterial = AutoMaterialContext.SelectedMaterial
@@ -1432,11 +1437,10 @@ end
 
 local function ApplyAutoMaterialContext(targetType, matConfig)
     CaptureAutoMaterialContext()
+    AutoFarmEquipType = targetType
     _G.SelectedMaterial = matConfig.Name .. "(" .. matConfig.En .. ")"
-    _G.MaterialQuestEnabled = true
     _G.AutoTrackNPC = true
     _G.BringMob = true
-    _G.AutoEquip_SelectedType = targetType
 end
 
 local function NotifyAutoFarmStopped(targetType, content)
@@ -1444,6 +1448,22 @@ local function NotifyAutoFarmStopped(targetType, content)
     if content then
         WindUI:Notify({ Title = "自動升級", Content = content, Duration = 3 })
     end
+end
+
+local function NotifyMissingMaterial(targetType, materialName)
+    local message = "缺少此(" .. tostring(materialName) .. ")材料 請自行刷取"
+
+    if _G.WebhookUrl and _G.WebhookUrl ~= "" then
+        SendWebhookEmbed(_G.WebhookUrl, message, "⚠️ 缺少材料", 0xFF4D4D)
+    end
+
+    SetAutoFarmState(targetType, false, true)
+    WindUI:Notify({
+        Title = "自動升級",
+        Content = message,
+        Duration = 60,
+        Icon = "alert-triangle"
+    })
 end
 
 local function ProcessAutoMaterialUpgrade(targetType)
@@ -1475,7 +1495,7 @@ local function ProcessAutoMaterialUpgrade(targetType)
 
         local matConfig, materialWorld = FindMaterialFarmConfigByName(materialName, GetCurrentWorld())
         if not matConfig or not materialWorld then
-            NotifyAutoFarmStopped(targetType, "找不到材料「" .. tostring(materialName) .. "」的刷取設定，已關閉自動功能")
+            NotifyMissingMaterial(targetType, materialName)
             return
         end
 
