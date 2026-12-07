@@ -1281,6 +1281,7 @@ end
 -- 自動刷材料並升級
 local AutoFarmSwordToggle = nil
 local AutoFarmGunToggle = nil
+local AutoExecuteToggle = nil
 local AutoFarmToggleSyncing = false
 local AutoMaterialThread = nil
 local AutoMaterialContext = nil
@@ -1369,7 +1370,7 @@ local function TravelToWorld(world)
     return GetCurrentWorld() == world
 end
 
-local function SetToggleComponentValue(component, value)
+local function SetToggleComponentValue(component, value, fireCallback)
     if not component or AutoFarmToggleSyncing then return end
 
     local methodNames = { "SetValue", "SetState", "SetToggle", "settoggle" }
@@ -1380,11 +1381,18 @@ local function SetToggleComponentValue(component, value)
         if ok and type(method) == "function" then
             AutoFarmToggleSyncing = true
             pcall(function()
-                method(component, value, false)
+                method(component, value, fireCallback ~= false)
             end)
             AutoFarmToggleSyncing = false
             return
         end
+    end
+end
+
+local function SetAutoExecuteState(state)
+    _G.AutoExecute = state
+    if AutoExecuteToggle then
+        SetToggleComponentValue(AutoExecuteToggle, state, true)
     end
 end
 
@@ -1542,6 +1550,9 @@ EnsureAutoMaterialLoop = function()
 
         AutoMaterialThread = nil
         RestoreAutoMaterialContext()
+        if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) then
+            SetAutoExecuteState(false)
+        end
     end)
 end
 
@@ -1554,10 +1565,15 @@ SetAutoFarmState = function(targetType, state, quiet)
     end
     _G[key] = state
 
+    if state and (not _G.AutoExecute or (AutoExecuteToggle and AutoExecuteToggle.Value ~= true)) then
+        SetAutoExecuteState(true)
+    end
+
     if not state then
         SetToggleComponentValue(toggle, false)
         if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) and not AutoMaterialThread then
             RestoreAutoMaterialContext()
+            SetAutoExecuteState(false)
         end
     elseif EnsureAutoMaterialLoop then
         EnsureAutoMaterialLoop()
@@ -2301,14 +2317,16 @@ end
 Tabs.Weapon:Section({ Title = "武器自動升級" })
 
 Tabs.Weapon:Button({
-    Title = "升級刀",
+    Title = "升級刀一次",
+    Desc = "只檢查並升級一次，不會循環",
     Callback = function()
         UpgradeWeaponsOnce("Sword", RenderWeaponsData)
     end
 })
 
 Tabs.Weapon:Button({
-    Title = "升級槍",
+    Title = "升級槍一次",
+    Desc = "只檢查並升級一次，不會循環",
     Callback = function()
         UpgradeWeaponsOnce("Gun", RenderWeaponsData)
     end
@@ -2505,7 +2523,7 @@ Tabs.Settings:Toggle({
     end
 })
 
-Tabs.Settings:Toggle({ 
+AutoExecuteToggle = Tabs.Settings:Toggle({ 
     Title = "換服後自動執行",
     Desc = "切換伺服器時自動重新載入",
     Value = _G.AutoExecute,
@@ -2540,6 +2558,11 @@ Tabs.Settings:Toggle({
         end
     end
 })
+
+-- 自動刷刀／槍材料可能在換服後繼續，確保換服執行 Toggle 與流程同步。
+if _G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade then
+    SetAutoExecuteState(true)
+end
 
 Tabs.Settings:Toggle({ 
     Title    = "Anti AFK", 
