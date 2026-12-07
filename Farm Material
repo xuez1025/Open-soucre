@@ -1,4 +1,11 @@
 ----------------------------------------
+--等待加載
+----------------------------------------
+repeat
+    task.wait()
+until game:IsLoaded() and game:GetService("Players").LocalPlayer
+
+----------------------------------------
 -- 服務
 ----------------------------------------
 local Players = game:GetService("Players")
@@ -270,19 +277,33 @@ local function NormalizeEquipType(value)
     return tostring(value or "")
 end
 
+local function IsKnownEquipType(value)
+    local normalized = NormalizeEquipType(value)
+    return normalized == "Melee"
+        or normalized == "Blox Fruit"
+        or normalized == "Sword"
+        or normalized == "Gun"
+end
+
 local function GetToolEquipType(tool)
     if not tool or not tool:IsA("Tool") then return "" end
 
-    -- 優先使用武器屬性，避免 ToolTip 顯示值錯誤時拿到其他配置。
+    -- Start Farm 使用 ToolTip 判斷武器類型；先採用同一邏輯，避免
+    -- 某些武器上的通用 Type 屬性把 Sword 誤判成 Melee 等其他配置。
+    local tooltipType = NormalizeEquipType(tool.ToolTip)
+    if IsKnownEquipType(tooltipType) then
+        return tooltipType
+    end
+
+    -- 少數自訂工具沒有 ToolTip 時，才使用屬性作為後備判斷。
     for _, attributeName in ipairs({ "Type", "WeaponType", "ToolType" }) do
         local attributeType = NormalizeEquipType(tool:GetAttribute(attributeName))
-        if attributeType == "Melee" or attributeType == "Blox Fruit"
-            or attributeType == "Sword" or attributeType == "Gun" then
+        if IsKnownEquipType(attributeType) then
             return attributeType
         end
     end
 
-    return NormalizeEquipType(tool.ToolTip)
+    return ""
 end
 
 local function IsToolEquipType(tool, expectedType)
@@ -302,7 +323,28 @@ local function GetCurrentWorld()
 end
 
 local CurrentWorld = GetCurrentWorld()
-local AutoFarmEquipType = nil
+-- Start Farm 與自動刷刀／槍材料各自維護啟用狀態；材料流程只共用下方
+-- 的裝備切換核心，不改寫 Start Farm 的開關、材料或配置選擇。
+local AutoMaterialFarmActive = false
+local AutoMaterialTargetMaterial = nil
+
+local function IsMaterialFarmRunning()
+    return _G.AutoTrackNPC or AutoMaterialFarmActive
+end
+
+local function GetActiveMaterialSelection()
+    if AutoMaterialFarmActive and AutoMaterialTargetMaterial then
+        return AutoMaterialTargetMaterial
+    end
+    if _G.AutoTrackNPC then
+        return _G.SelectedMaterial
+    end
+    return nil
+end
+
+local function IsMaterialBringEnabled()
+    return AutoMaterialFarmActive or (_G.AutoTrackNPC and _G.BringMob)
+end
 
 --材料掛機
 _G.SelectedMaterial = ""
@@ -352,6 +394,10 @@ local function GetMaterialFarmConfig(name)
     return nil
 end
 
+local function GetActiveMaterialFarmConfig()
+    return GetMaterialFarmConfig(GetActiveMaterialSelection())
+end
+
 -- 接任務（有任務時暫停 每5秒自動接取）
 local function HasActiveQuest()
     local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
@@ -360,7 +406,7 @@ local function HasActiveQuest()
 end
 
 local function AcceptMaterialQuest(force)
-    local matConfig = GetMaterialFarmConfig(_G.SelectedMaterial)
+    local matConfig = GetActiveMaterialFarmConfig()
     if not matConfig or not matConfig.Quest then return end
     if not force and HasActiveQuest() then return end
     pcall(function()
@@ -796,7 +842,7 @@ end
 
 task.spawn(function()
     while task.wait(5) do
-        if _G.BringMob and _G.AutoTrackNPC then
+        if IsMaterialBringEnabled() then
             pcall(function()
                 if sethiddenproperty then
                     sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge)
@@ -811,9 +857,9 @@ local LastBring = 0
 
 task.spawn(function()
     while task.wait(0.1) do
-        if _G.BringMob and _G.AutoTrackNPC then
+        if IsMaterialBringEnabled() then
             pcall(function()
-                local matConfig = GetMaterialFarmConfig(_G.SelectedMaterial)
+                local matConfig = GetActiveMaterialFarmConfig()
                 if not matConfig then return end
 
                 if tick() - LastBring < 0.5 then return end
@@ -899,8 +945,8 @@ end)
 local lastTweenTargetPos = nil
 
 RunService.Heartbeat:Connect(function()
-    if _G.AutoTrackNPC then
-        local matConfig = GetMaterialFarmConfig(_G.SelectedMaterial)
+    if IsMaterialFarmRunning() then
+        local matConfig = GetActiveMaterialFarmConfig()
         if not matConfig then
             if _G.isMovementActive then
                 globalStopTween()
@@ -1044,7 +1090,7 @@ local function triggerBuddhaTransform()
 end
 
 local function IsAtFarmLocation()
-    local matConfig = GetMaterialFarmConfig(_G.SelectedMaterial)
+    local matConfig = GetActiveMaterialFarmConfig()
     if not matConfig then return false end
 
     local char = LocalPlayer.Character
@@ -1075,7 +1121,7 @@ end
 task.spawn(function()
 	while task.wait(0.3) do
 		if not LocalPlayer or not LocalPlayer.Character then continue end
-		if not _G.AutoTrackNPC then continue end -- 需Start Farm開啟才執行大佛邏輯
+		if not IsMaterialFarmRunning() then continue end
 		
 		local transformed = isBuddhaTransformed()
 		
@@ -1088,10 +1134,11 @@ task.spawn(function()
 	end
 end)
 
---自動切換配置
-local function equipByType(toolType, saveSelection)
-    if not _G.AutoTrackNPC then return end
+-- Start Farm 唯一的自動切換配置核心；其他功能只能呼叫這個核心，
+-- 不得另外維護一套切換狀態或改寫 Start Farm 的設定。
+local function EquipToolByType(toolType, saveSelection)
     local expectedType = NormalizeEquipType(toolType)
+    if not IsKnownEquipType(expectedType) then return false end
     if saveSelection ~= false then
         _G.AutoEquip_SelectedType = expectedType
     end
@@ -1100,18 +1147,37 @@ local function equipByType(toolType, saveSelection)
     local hum  = char and char:FindFirstChildOfClass("Humanoid")
     if not char or not hum or hum.Health <= 0 then return end
 
-    local containers = { LocalPlayer.Backpack, char }
+    -- 先確認手上武器；這也是 Start Farm 的切換條件，避免每次輪詢
+    -- 都重新裝備背包中的第一把武器。
+    local currentTool = char:FindFirstChildOfClass("Tool")
+    if currentTool and IsToolEquipType(currentTool, expectedType) then
+        return true
+    end
+
+    local containers = { LocalPlayer:FindFirstChildOfClass("Backpack"), char }
     for _, container in ipairs(containers) do
         if container then
             for _, tool in ipairs(container:GetChildren()) do
-                if IsToolEquipType(tool, expectedType) then
-                    hum:EquipTool(tool) -- 讓角色裝備指定配置
+                if tool:IsA("Tool") and IsToolEquipType(tool, expectedType) then
+                    if tool.Parent ~= char then
+                        hum:EquipTool(tool) -- 讓角色裝備指定配置
+                    end
                     return true
                 end
             end
         end
     end
     return false
+end
+
+local function equipByType(toolType, saveSelection)
+    if not _G.AutoTrackNPC then return false end
+    return EquipToolByType(toolType, saveSelection)
+end
+
+local function EquipSelectedFarmTool()
+    -- Start Farm 與自動刷材料都只接受這個下拉選單決定的配置。
+    return EquipToolByType(_G.AutoEquip_SelectedType, false)
 end
 
 local function monitorCurrentTool()
@@ -1127,10 +1193,11 @@ local function monitorCurrentTool()
             if char then
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 if hum then
-                    local tool = hum:FindFirstChildOfClass("Tool") -- 取得當前手上拿著的武器
-                    local targetType = NormalizeEquipType(AutoFarmEquipType or _G.AutoEquip_SelectedType)
+                    -- Tool 的父層是 Character，不是 Humanoid。
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    local targetType = NormalizeEquipType(_G.AutoEquip_SelectedType)
                     if not tool or not IsToolEquipType(tool, targetType) then
-                        equipByType(targetType, AutoFarmEquipType == nil)
+                        equipByType(targetType, false)
                     end
                 end
             end
@@ -1326,7 +1393,6 @@ local AutoFarmGunToggle = nil
 local AutoExecuteToggle = nil
 local AutoFarmToggleSyncing = false
 local AutoMaterialThread = nil
-local AutoMaterialContext = nil
 local SetAutoFarmState
 local EnsureAutoMaterialLoop
 
@@ -1446,39 +1512,12 @@ local function IsAutoFarmEnabled(targetType)
     return targetType == "Sword" and _G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade
 end
 
-local function CaptureAutoMaterialContext()
-    if AutoMaterialContext then return end
-    AutoMaterialContext = {
-        SelectedMaterial = _G.SelectedMaterial,
-        MaterialQuestEnabled = _G.MaterialQuestEnabled,
-        AutoTrackNPC = _G.AutoTrackNPC,
-        BringMob = _G.BringMob,
-        AutoEquip_SelectedType = _G.AutoEquip_SelectedType
-    }
-end
-
-local function RestoreAutoMaterialContext()
-    AutoFarmEquipType = nil
-    if not AutoMaterialContext then return end
-
-    _G.SelectedMaterial = AutoMaterialContext.SelectedMaterial
-    _G.MaterialQuestEnabled = AutoMaterialContext.MaterialQuestEnabled
-    _G.AutoTrackNPC = AutoMaterialContext.AutoTrackNPC
-    _G.BringMob = AutoMaterialContext.BringMob
-    _G.AutoEquip_SelectedType = AutoMaterialContext.AutoEquip_SelectedType
-    AutoMaterialContext = nil
-
-    if not _G.AutoTrackNPC then
-        globalStopTween()
-    end
-end
-
-local function ApplyAutoMaterialContext(targetType, matConfig)
-    CaptureAutoMaterialContext()
-    AutoFarmEquipType = targetType
-    _G.SelectedMaterial = matConfig.Name .. "(" .. matConfig.En .. ")"
-    _G.AutoTrackNPC = true
-    _G.BringMob = true
+local function SetAutoMaterialFarmTarget(targetType, matConfig)
+    -- targetType 只用來判斷要升級刀或槍；實際裝備一律由 Start Farm
+    -- 的「自動切換配置」下拉選單決定。
+    AutoMaterialFarmActive = true
+    AutoMaterialTargetMaterial = matConfig.Name .. "(" .. matConfig.En .. ")"
+    EquipSelectedFarmTool()
 end
 
 local function NotifyAutoFarmStopped(targetType, content)
@@ -1548,9 +1587,10 @@ local function ProcessAutoMaterialUpgrade(targetType)
             end
         end
 
-        ApplyAutoMaterialContext(targetType, matConfig)
+        SetAutoMaterialFarmTarget(targetType, matConfig)
 
         while IsAutoFarmEnabled(targetType) do
+            EquipSelectedFarmTool()
             local refreshedInfo = GetWeaponUpgradeInfo(targetInfo.tool, targetType)
             if not refreshedInfo then return end
             if #refreshedInfo.required == 0 then break end
@@ -1594,7 +1634,6 @@ EnsureAutoMaterialLoop = function()
     if AutoMaterialThread then return end
     if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) then return end
 
-    CaptureAutoMaterialContext()
     AutoMaterialThread = task.spawn(function()
         while _G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade do
             if _G.AutoFarmSwordUpgrade then
@@ -1607,7 +1646,8 @@ EnsureAutoMaterialLoop = function()
         end
 
         AutoMaterialThread = nil
-        RestoreAutoMaterialContext()
+        AutoMaterialFarmActive = false
+        AutoMaterialTargetMaterial = nil
         if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) then
             SetAutoExecuteState(false)
         end
@@ -1618,9 +1658,6 @@ SetAutoFarmState = function(targetType, state, quiet)
     local key = targetType == "Sword" and "AutoFarmSwordUpgrade" or "AutoFarmGunUpgrade"
     local toggle = GetAutoFarmToggle(targetType)
 
-    if state and not _G[key] then
-        CaptureAutoMaterialContext()
-    end
     _G[key] = state
 
     if state and (not _G.AutoExecute or (AutoExecuteToggle and AutoExecuteToggle.Value ~= true)) then
@@ -1630,7 +1667,8 @@ SetAutoFarmState = function(targetType, state, quiet)
     if not state then
         SetToggleComponentValue(toggle, false)
         if not (_G.AutoFarmSwordUpgrade or _G.AutoFarmGunUpgrade) and not AutoMaterialThread then
-            RestoreAutoMaterialContext()
+            AutoMaterialFarmActive = false
+            AutoMaterialTargetMaterial = nil
             SetAutoExecuteState(false)
         end
     elseif EnsureAutoMaterialLoop then
@@ -2260,6 +2298,11 @@ Tabs.Auto:Toggle({
     Value = _G.AutoTrackNPC,
     Callback = function(v)
         _G.AutoTrackNPC = v
+        if v and (_G.BuddhaMode ~= "大佛模式" or isBuddhaTransformed()) then
+            -- Start Farm 開啟時立即套用下拉選單指定的配置，後續由同一
+            -- 個監控迴圈維持，不再讓兩套切換邏輯互相覆蓋。
+            equipByType(_G.AutoEquip_SelectedType, false)
+        end
         if not v then
             globalStopTween()
             lastTweenTargetPos = nil
@@ -2284,7 +2327,7 @@ Tabs.Auto:Dropdown({
 		if v == "大佛模式" then
 			_G.HoverHeight = 30
 			lastTransformAttempt = tick()
-			if _G.AutoTrackNPC and IsAtFarmLocation() then
+            if IsMaterialFarmRunning() and IsAtFarmLocation() then
 				task.spawn(triggerBuddhaTransform)
 			end
 		else
@@ -2298,9 +2341,10 @@ Tabs.Auto:Dropdown({
     Values   = { "Melee", "Blox Fruit", "Sword", "Gun" },
     Value    = _G.AutoEquip_SelectedType,
     Callback = function(v)
-        _G.AutoEquip_SelectedType = v
+        local selectedType = NormalizeEquipType(v)
+        _G.AutoEquip_SelectedType = selectedType
         if _G.AutoTrackNPC and (_G.BuddhaMode ~= "大佛模式" or isBuddhaTransformed()) then
-            equipByType(v)
+            equipByType(selectedType, false)
         end
     end
 })
