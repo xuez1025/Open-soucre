@@ -2337,16 +2337,14 @@ end
 Tabs.Weapon:Section({ Title = "武器自動升級" })
 
 Tabs.Weapon:Button({
-    Title = "升級刀一次",
-    Desc = "只檢查並升級一次，不會循環",
+    Title = "升級刀",
     Callback = function()
         UpgradeWeaponsOnce("Sword", RenderWeaponsData)
     end
 })
 
 Tabs.Weapon:Button({
-    Title = "升級槍一次",
-    Desc = "只檢查並升級一次，不會循環",
+    Title = "升級槍",
     Callback = function()
         UpgradeWeaponsOnce("Gun", RenderWeaponsData)
     end
